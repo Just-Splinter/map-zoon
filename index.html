@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Map-Zoon — Tableau de bord Rabat</title>
+<meta name="claude:search" content="Tableau de bord de gestion commerciale terrain pour Rabat : carte des points de vente, découpage en arrondissements, quartiers et rues, affectation des territoires aux conseillers pour leurs tournées, et suivi des visites. Navigation par rail d'icônes avec vues Tableau de bord, Carte, Affectation, Suivi et Données.">
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="arrondissements.js"></script>
+<script src="quartiers.js"></script>
+<script src="roads.js"></script>
+
+<style>
+  :root{
+    --bg:#f1f5f9; --panel:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+    --brand:#0d9488; --brand-d:#0f766e; --danger:#dc2626; --ok:#16a34a; --warn:#d97706;
+    --shadow:0 1px 3px rgba(15,23,42,.08),0 8px 24px rgba(15,23,42,.06);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:16px 0 8px}
+  h2:first-child{margin-top:2px}
+
+  .app{display:flex;height:100dvh}
+
+  /* ---- Rail de navigation ---- */
+  .rail{width:76px;background:#0f172a;display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:4px;z-index:1300;flex:none}
+  .rail .brand{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,var(--brand),var(--brand-d));display:grid;place-items:center;font-size:22px;margin-bottom:10px}
+  .rail button{width:60px;border:none;background:transparent;color:#94a3b8;font:inherit;font-size:10px;font-weight:600;padding:8px 2px;border-radius:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;transition:.12s}
+  .rail button .ic{font-size:20px}
+  .rail button:hover{background:#1e293b;color:#e2e8f0}
+  .rail button.active{background:var(--brand);color:#fff}
+
+  /* ---- Zone principale ---- */
+  .content{flex:1;display:flex;min-width:0;position:relative}
+  .side{width:330px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none;overflow:hidden;z-index:1100}
+  .side .scroll{overflow-y:auto;padding:14px 14px 30px}
+  #mapWrap{flex:1;min-width:0;position:relative}
+  #map{position:absolute;inset:0}
+  #pageWrap{flex:1;min-width:0;overflow-y:auto;padding:22px 26px 40px;display:none}
+  .page-h{font-size:22px;font-weight:800;margin:0 0 2px}
+  .page-sub{color:var(--muted);font-size:13.5px;margin:0 0 18px}
+
+  /* ---- Boutons ---- */
+  .btn{appearance:none;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-weight:600;font-size:14px;padding:9px 14px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;transition:.12s;line-height:1}
+  .btn:hover{background:#f8fafc}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  .btn.primary:hover{background:var(--brand-d)}
+  .btn.primary.armed{background:var(--danger);border-color:var(--danger)}
+  .btn.ghost{background:transparent;border-color:transparent;color:var(--muted);padding:7px}
+  .btn.sm{padding:6px 10px;font-size:13px;border-radius:8px}
+  .btn.block{width:100%;justify-content:center}
+  .select{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:14px;background:#fff}
+
+  .search{position:relative;margin-bottom:12px}
+  .search input{width:100%;padding:10px 12px 10px 34px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:14px}
+  .search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted)}
+
+  /* ---- Zones / quartiers explorer ---- */
+  .zone-row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-radius:9px;cursor:pointer;user-select:none}
+  .zone-row:hover{background:#f8fafc}
+  .zone-row.active{background:#f1f5f9}
+  .zone-row.off{opacity:.4}
+  .dot{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 2px rgba(0,0,0,.08)}
+  .zone-row .nm{flex:1;font-size:14px;font-weight:600}
+  .pill{font-size:12px;color:var(--muted);font-weight:700;background:#f1f5f9;border-radius:20px;padding:2px 9px;min-width:26px;text-align:center}
+  .q-row{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 30px;border-radius:8px;cursor:pointer;font-size:13.5px}
+  .q-row:hover{background:#f8fafc}
+  .q-row.active{background:#ecfeff;color:var(--brand-d);font-weight:700}
+  .q-row .qdot{width:11px;height:11px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1.5px rgba(0,0,0,.1)}
+  .q-row .pill{margin-left:auto}
+  .showall{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--brand-d);cursor:pointer;margin:2px 0 8px;padding:6px 8px;border-radius:8px;background:#f0fdfa}
+  .showall:hover{background:#ccfbf1}
+  .road-list{margin:2px 0 10px 28px;border-left:2px solid var(--line);padding-left:10px;max-height:220px;overflow:auto}
+  .road-item{font-size:13px;padding:3px 2px;color:#334155}
+  .chips{display:flex;flex-wrap:wrap;gap:7px}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--line);border-radius:20px;font-size:13px;font-weight:600;cursor:pointer;background:#fff}
+  .chip.off{opacity:.4}
+
+  /* ---- Conseillers / affectation ---- */
+  .cons-tools{display:flex;gap:8px;margin-bottom:6px}
+  .cons-tools .select{flex:1}
+  .cons-hint{font-size:12px;color:var(--muted);margin:2px 0 10px}
+  .cons-row{display:flex;align-items:center;gap:9px;padding:7px 6px;border-radius:9px;cursor:pointer}
+  .cons-row:hover{background:#f8fafc}
+  .cons-row.active{background:#ecfeff;box-shadow:inset 0 0 0 1px var(--brand)}
+  .cons-name{flex:1;min-width:0;border:none;background:transparent;font:inherit;font-weight:600;font-size:14px;padding:2px}
+  .cons-name:focus{outline:1px solid var(--line);border-radius:6px;background:#fff}
+  .cons-stat{font-size:11px;color:var(--muted);white-space:nowrap}
+  .arr-head{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px;margin:12px 0 4px}
+  .assign-row{display:flex;align-items:center;gap:8px;padding:4px 2px}
+  .assign-row.sub{padding-left:14px}
+  .assign-name{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sm-select{width:auto;max-width:150px;padding:6px 8px;font-size:13px}
+  .street-assign{border-left:2px solid var(--line);margin:2px 0 8px 10px;padding-left:8px;max-height:260px;overflow:auto}
+  .loadbar{height:6px;border-radius:4px;background:#e2e8f0;overflow:hidden;margin-top:4px}
+  .loadbar>span{display:block;height:100%}
+
+  /* ---- Dashboard ---- */
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:22px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
+  .kpi .v{font-size:30px;font-weight:800;line-height:1}
+  .kpi .l{font-size:12.5px;color:var(--muted);margin-top:6px}
+  .kpi.accent{background:linear-gradient(135deg,var(--brand),var(--brand-d));color:#fff;border:none}
+  .kpi.accent .l{color:#d1fae5}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:var(--shadow);margin-bottom:18px}
+  .card h3{margin:0 0 14px;font-size:15px}
+  .bar{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:13px}
+  .bar .bl{width:130px;flex:none;color:#334155;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar .bt{flex:1;height:14px;background:#f1f5f9;border-radius:8px;overflow:hidden}
+  .bar .bt>span{display:block;height:100%;border-radius:8px}
+  .bar .bv{width:42px;text-align:right;font-weight:700;color:var(--muted);flex:none}
+
+  table.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+  table.tbl th{text-align:left;padding:9px 10px;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em;border-bottom:2px solid var(--line);position:sticky;top:0;background:var(--panel);cursor:pointer;white-space:nowrap}
+  table.tbl td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+  table.tbl tr:hover td{background:#f8fafc}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:20px;white-space:nowrap}
+  .b-visite{background:#dcfce7;color:#166534}
+  .b-avisiter{background:#fef3c7;color:#92400e}
+  .b-injoign{background:#fee2e2;color:#991b1b}
+  .mini{font-size:12px;color:var(--muted)}
+  .tbl-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+  .tbl-tools .select,.tbl-tools input{width:auto;min-width:150px}
+  .tbl-wrap{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:auto;max-height:calc(100dvh - 230px);box-shadow:var(--shadow)}
+
+  /* ---- Modal ---- */
+  .overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:2000;padding:16px;backdrop-filter:blur(2px)}
+  .overlay.show{display:flex}
+  .modal{background:#fff;border-radius:16px;box-shadow:var(--shadow);width:100%;max-width:460px;max-height:92dvh;overflow:auto}
+  .modal .head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2}
+  .modal .head h3{margin:0;font-size:17px}
+  .modal .body{padding:16px 18px;display:flex;flex-direction:column;gap:13px}
+  .field label{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:5px}
+  .field input,.field select,.field textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:14px;background:#fff}
+  .field textarea{resize:vertical;min-height:60px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+  .coords{font-size:12px;color:var(--muted);background:#f8fafc;border:1px solid var(--line);border-radius:9px;padding:8px 10px;display:flex;align-items:center;gap:8px}
+  .modal .foot{display:flex;gap:10px;padding:14px 18px;border-top:1px solid var(--line);position:sticky;bottom:0;background:#fff}
+  .modal .foot .btn{flex:1}
+
+  .leaflet-popup-content{margin:12px 14px;font-family:inherit}
+  .pp h4{margin:0 0 4px;font-size:15px}
+  .pp .tag{display:inline-block;font-size:11px;font-weight:700;color:#fff;padding:2px 8px;border-radius:20px;margin-bottom:6px}
+  .pp .meta{font-size:13px;color:#334155;line-height:1.5}
+  .pp .meta div{margin:2px 0}
+  .pp .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .marker-pin{border-radius:50%;border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+  .zone-label{background:rgba(255,255,255,.82);border:none;box-shadow:none;color:#0f172a;font-weight:700;font-size:12px;padding:1px 6px;border-radius:6px;white-space:nowrap}
+  .zone-label::before{display:none}
+  .road-legend{position:absolute;right:12px;bottom:12px;z-index:800;background:rgba(255,255,255,.95);border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;font-size:12px;box-shadow:0 2px 10px rgba(0,0,0,.12);color:#0f172a;line-height:1.5}
+  .road-legend b{display:block;margin-bottom:4px;font-size:11px;letter-spacing:.02em;color:#334155}
+  .road-legend div{display:flex;align-items:center;gap:6px}
+  .road-legend i{width:16px;height:3px;border-radius:2px;display:inline-block}
+  .road-legend .rl-note{display:block;margin-top:4px;color:#64748b;font-size:10px}
+
+  /* ---- Carte : barre d'outils + FAB ---- */
+  .map-top{position:absolute;top:12px;left:12px;z-index:800;display:flex;gap:8px;flex-wrap:wrap}
+  .map-top .btn{box-shadow:var(--shadow)}
+  .hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:30px;font-size:13.5px;font-weight:600;z-index:900;display:none;align-items:center;gap:8px;box-shadow:var(--shadow)}
+  .hint.show{display:flex}
+  .hint button{background:rgba(255,255,255,.2);border:none;color:#fff;border-radius:6px;cursor:pointer;padding:3px 8px;font-weight:700}
+  .fab{display:none}
+
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:11px 18px;border-radius:30px;font-size:14px;font-weight:600;opacity:0;pointer-events:none;transition:.25s;z-index:3000}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .menu-btn{display:none}
+
+  /* ---- Responsive / mode terrain ---- */
+  @media(max-width:860px){
+    .grid2{grid-template-columns:1fr}
+  }
+  @media(max-width:760px){
+    .app{flex-direction:column-reverse}
+    .rail{flex-direction:row;width:auto;height:60px;padding:0;gap:0;justify-content:space-around}
+    .rail .brand{display:none}
+    .rail button{width:auto;flex:1;height:100%;border-radius:0;font-size:9.5px}
+    .content{flex:1;min-height:0}
+    .side{position:absolute;inset:0;width:auto;transform:translateX(-100%);transition:transform .25s;box-shadow:var(--shadow)}
+    .side.open{transform:translateX(0)}
+    .menu-btn{display:inline-flex}
+    #pageWrap{padding:16px 14px 30px}
+    .fab{display:grid;place-items:center;position:absolute;right:16px;z-index:850;width:56px;height:56px;border-radius:50%;border:none;color:#fff;font-size:24px;box-shadow:var(--shadow);cursor:pointer}
+    #fabAdd{bottom:20px;background:var(--brand)}
+    #fabGeo{bottom:88px;background:#0f172a}
+    .kpi .v{font-size:24px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail">
+    <div class="brand">📍</div>
+    <button data-view="dash" class="active"><span class="ic">🏠</span>Bord</button>
+    <button data-view="map"><span class="ic">🗺️</span>Carte</button>
+    <button data-view="affect"><span class="ic">👥</span>Affect.</button>
+    <button data-view="suivi"><span class="ic">📋</span>Suivi</button>
+    <button data-view="data"><span class="ic">⚙️</span>Données</button>
+  </nav>
+
+  <div class="content">
+    <aside class="side" id="side"><div class="scroll" id="sideScroll"></div></aside>
+
+    <div id="mapWrap">
+      <div id="map"></div>
+      <div class="map-top">
+        <button class="btn sm menu-btn" id="btnMenu">☰ Panneau</button>
+        <button class="btn primary sm" id="btnAdd">➕ Ajouter un point</button>
+        <button class="btn sm" id="btnGeo">📍 Ma position</button>
+      </div>
+      <div class="hint" id="hint">👆 Cliquez sur la carte pour placer le point <button id="hintCancel">Annuler</button></div>
+      <button class="fab" id="fabGeo">📍</button>
+      <button class="fab" id="fabAdd">＋</button>
+    </div>
+
+    <div id="pageWrap"></div>
+  </div>
+</div>
+
+<!-- Modal point de vente -->
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <div class="head"><h3 id="formTitle">Nouveau point de vente</h3><button class="btn ghost" id="formClose">✕</button></div>
+    <div class="body">
+      <div class="field"><label>Nom du commerce *</label><input id="f_nom" placeholder="Ex. Épicerie Al Baraka"></div>
+      <div class="row2">
+        <div class="field"><label>Type</label><select id="f_type"></select></div>
+        <div class="field"><label>État de visite</label><select id="f_etat"></select></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Arrondissement</label><select id="f_arr"></select></div>
+        <div class="field"><label>Quartier</label><input id="f_quartier" list="quartierList" placeholder="Choisir ou saisir…" autocomplete="off"><datalist id="quartierList"></datalist></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Téléphone</label><input id="f_tel" placeholder="06 ..." inputmode="tel"></div>
+        <div class="field"><label>Statut commercial</label><select id="f_statut"></select></div>
+      </div>
+      <div class="field"><label>Adresse</label><input id="f_adresse" placeholder="Rue, repère…"></div>
+      <div class="field"><label>Notes</label><textarea id="f_notes" placeholder="Horaires, contact, remarques…"></textarea></div>
+      <div class="coords">🧭 <span id="f_coords">—</span><span style="flex:1"></span><span id="f_cons" class="mini"></span></div>
+    </div>
+    <div class="foot">
+      <button class="btn" id="formDelete" style="display:none;color:var(--danger)">Supprimer</button>
+      <button class="btn primary" id="formSave">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept=".csv,.txt" style="display:none">
+<input type="file" id="jsonInput" accept=".json" style="display:none">
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ============================================================
+   Map-Zoon — tableau de bord (SPA, données en local)
+   ============================================================ */
+const ARRONDISSEMENTS=[
+  {key:"agdal",nom:"Agdal-Ryad",color:"#2563eb"},
+  {key:"hassan",nom:"Hassan",color:"#dc2626"},
+  {key:"yacoub",nom:"Yacoub El Mansour",color:"#16a34a"},
+  {key:"souissi",nom:"Souissi",color:"#9333ea"},
+  {key:"youssoufia",nom:"El Youssoufia",color:"#ea580c"},
+  {key:"autre",nom:"Non défini",color:"#64748b"},
+];
+const TYPES=["Épicerie","Supérette","Supermarché / Grande surface","Droguerie","Marché","Café / Restaurant (CHR)","Pharmacie","Autre"];
+const STATUTS=["Prospect","Client actif","Client inactif"];
+const ETATS=["À visiter","Visité","Injoignable"];
+const ARR_BY_KEY=Object.fromEntries(ARRONDISSEMENTS.map(a=>[a.key,a]));
+const RABAT=[34.0209,-6.8416];
+const POINTS_KEY="mapZoonPoints_v1", CONS_KEY="mapZoonConseillers_v1", ASSIGN_KEY="mapZoonAssign_v1";
+const CONS_COLORS=["#e11d48","#2563eb","#16a34a","#d97706","#7c3aed","#0891b2","#db2777","#65a30d","#4f46e5","#ea580c","#0d9488","#ca8a04","#9333ea"];
+
+// quartiers depuis quartiers.js
+const quartiersByArr={}, qColor={};
+if(window.QRT_GEO) window.QRT_GEO.features.forEach(f=>{
+  const {arr,nom,color}=f.properties;
+  (quartiersByArr[arr]=quartiersByArr[arr]||[]).push(nom);
+  qColor[arr+"|"+nom]=color;
+});
+
+// ---- état global ----
+let points=[], conseillers=[], assignQ={}, assignR={};
+let view="dash";
+let filters={search:"",arr:new Set(ARRONDISSEMENTS.map(a=>a.key)),type:new Set(TYPES)};
+let focusArr=null, roadInfo=null, selCons=null;
+let armed=false, editingId=null, draftLat=null, draftLng=null, tempMarker=null;
+const consExpanded=new Set();
+let suiviFilter={search:"",cons:"",etat:"",arr:""}, suiviSort={k:"nom",dir:1};
+
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>"p_"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+
+/* ---------- stockage ---------- */
+function load(){
+  try{ points=JSON.parse(localStorage.getItem(POINTS_KEY))||[]; }catch(e){ points=[]; }
+  points.forEach(p=>{ if(!p.etat) p.etat="À visiter"; });
+  try{ conseillers=JSON.parse(localStorage.getItem(CONS_KEY))||[]; }catch(e){ conseillers=[]; }
+  if(!Array.isArray(conseillers)||!conseillers.length)
+    conseillers=Array.from({length:13},(_,i)=>({id:"c"+(i+1),nom:"Conseiller "+(i+1),color:CONS_COLORS[i%CONS_COLORS.length]}));
+  try{ const a=JSON.parse(localStorage.getItem(ASSIGN_KEY))||{}; assignQ=a.q||{}; assignR=a.r||{}; }catch(e){ assignQ={}; assignR={}; }
+}
+function savePoints(){ try{ localStorage.setItem(POINTS_KEY,JSON.stringify(points)); }catch(e){ toast("⚠️ Stockage plein ?"); } }
+function saveCons(){ try{ localStorage.setItem(CONS_KEY,JSON.stringify(conseillers)); localStorage.setItem(ASSIGN_KEY,JSON.stringify({q:assignQ,r:assignR})); }catch(e){} }
+
+/* ---------- helpers conseillers / zones ---------- */
+function consById(id){ return conseillers.find(c=>c.id===id); }
+function consOfPoint(p){ return assignQ[(p.arr||"autre")+"|"+(p.quartier||"")]; }
+function quartierList(){ return (window.QRT_GEO&&window.QRT_GEO.features||[]).map(f=>({arr:f.properties.arr,nom:f.properties.nom})); }
+function ruesInQuartier(arr,nom){ const d=window.RDS&&window.RDS[arr+"|"+nom]; return d?Object.keys(d.streets||{}).length:0; }
+function pointsInQuartier(arr,nom){ return points.filter(p=>(p.arr||"autre")===arr&&(p.quartier||"")===nom).length; }
+function arrColor(k){ return (ARR_BY_KEY[k]||ARR_BY_KEY.autre).color; }
+function quartierFeature(arr,nom){ return (window.QRT_GEO&&window.QRT_GEO.features||[]).find(f=>f.properties.arr===arr&&f.properties.nom===nom); }
+
+/* ============================================================
+   CARTE
+   ============================================================ */
+const map=L.map("map",{zoomControl:true}).setView(RABAT,13);
+const rues=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri"}).addTo(map);
+const satellite=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Tiles &copy; Esri"});
+const labels=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19});
+L.control.layers({"🗺️ Plan des rues":rues,"🛰️ Satellite":L.layerGroup([satellite,labels])},null,{position:"topright"}).addTo(map);
+
+let zonesLayer=null; const arrBounds={};
+if(window.ARR_GEO){
+  zonesLayer=L.geoJSON(window.ARR_GEO,{interactive:false,
+    style:{color:"#334155",weight:3,opacity:.9,fill:false},
+    onEachFeature:(f,layer)=>{ arrBounds[f.properties.key]=layer.getBounds(); }
+  }).addTo(map);
+}
+const markerLayer=L.layerGroup().addTo(map);
+let quartierLayer=null, roadsLayer=null, consStreetLayer=null;
+
+function dot(color,size=18){ return L.divIcon({className:"",html:`<div class="marker-pin" style="width:${size}px;height:${size}px;background:${color}"></div>`,iconSize:[size,size],iconAnchor:[size/2,size/2]}); }
+
+function visiblePoints(){
+  const q=filters.search.trim().toLowerCase();
+  return points.filter(p=>{
+    if(view==="affect" && selCons && consOfPoint(p)!==selCons) return false;
+    if(!filters.arr.has(p.arr||"autre")) return false;
+    if(!filters.type.has(p.type)) return false;
+    if(q){ const hay=(p.nom+" "+(p.quartier||"")+" "+(p.adresse||"")+" "+(p.tel||"")).toLowerCase(); if(!hay.includes(q)) return false; }
+    return true;
+  });
+}
+function markerColor(p){ return view==="affect" ? ((consById(consOfPoint(p))||{}).color||"#94a3b8") : arrColor(p.arr); }
+
+function renderMarkers(){
+  markerLayer.clearLayers();
+  visiblePoints().forEach(p=>{
+    const m=L.marker([p.lat,p.lng],{icon:dot(markerColor(p))}).addTo(markerLayer);
+    m.bindPopup(popupHtml(p));
+    m.on("popupopen",()=>{
+      const el=m.getPopup().getElement();
+      el.querySelector(".pp-edit")?.addEventListener("click",()=>{ map.closePopup(); openForm(p); });
+      el.querySelector(".pp-visite")?.addEventListener("click",()=>{ setEtat(p.id,"Visité"); map.closePopup(); });
+    });
+  });
+}
+function popupHtml(p){
+  const a=ARR_BY_KEY[p.arr]||ARR_BY_KEY.autre, c=consById(consOfPoint(p));
+  return `<div class="pp">
+    <span class="tag" style="background:${a.color}">${esc(a.nom)}</span>
+    <h4>${esc(p.nom)}</h4>
+    <div class="meta">
+      ${p.quartier?`<div>🏘️ ${esc(p.quartier)}</div>`:""}
+      ${p.type?`<div>🏷️ ${esc(p.type)}</div>`:""}
+      <div>${etatBadge(p.etat)} ${p.dateVisite?`<span class="mini">· ${fmtDate(p.dateVisite)}</span>`:""}</div>
+      ${c?`<div>👤 ${esc(c.nom)}</div>`:""}
+      ${p.tel?`<div>📞 ${esc(p.tel)}</div>`:""}
+      ${p.adresse?`<div>📍 ${esc(p.adresse)}</div>`:""}
+    </div>
+    <div class="acts">
+      ${p.etat!=="Visité"?`<button class="btn primary sm pp-visite">✅ Visité</button>`:""}
+      <button class="btn sm pp-edit">✏️ Modifier</button>
+    </div></div>`;
+}
+function renderQuartierZones(arrKey){
+  if(quartierLayer){ map.removeLayer(quartierLayer); quartierLayer=null; }
+  if(!window.QRT_GEO) return;
+  const feats=window.QRT_GEO.features.filter(f=>!arrKey||f.properties.arr===arrKey);
+  if(!feats.length) return;
+  quartierLayer=L.geoJSON({type:"FeatureCollection",features:feats},{interactive:false,
+    style:f=>{
+      let col=f.properties.color, op=.5;
+      if(view==="affect"){
+        const c=consById(assignQ[f.properties.arr+"|"+f.properties.nom]);
+        col=c?c.color:"#cbd5e1";
+        op=selCons?(assignQ[f.properties.arr+"|"+f.properties.nom]===selCons?.6:.08):.5;
+      }
+      return {color:col,weight:1,opacity:.55,fillColor:col,fillOpacity:op};
+    },
+    onEachFeature:(f,layer)=>layer.bindTooltip(f.properties.nom,{permanent:true,direction:"center",className:"zone-label"})
+  }).addTo(map);
+  if(zonesLayer) zonesLayer.bringToFront();
+  if(roadsLayer) roadsLayer.bringToFront();
+  if(consStreetLayer) consStreetLayer.bringToFront();
+}
+function clearRoads(){ if(roadsLayer){ map.removeLayer(roadsLayer); roadsLayer=null; } roadInfo=null; showRoadLegend(false); }
+function showRoads(arr,nom){
+  clearRoads();
+  const data=window.RDS&&window.RDS[arr+"|"+nom];
+  if(!data){ toast("Aucune rue pour ce quartier"); return; }
+  roadsLayer=L.featureGroup();
+  // segments sans nom : amber pointillé, dessous
+  (data.unnamed||[]).forEach(l=>L.polyline(l,{color:"#ea580c",weight:1.5,opacity:.7,dashArray:"4 5",interactive:false}).addTo(roadsLayer));
+  // rues nommées : bleu par défaut, couleur du conseiller si affectée, par-dessus
+  Object.entries(data.streets||{}).forEach(([n,lines])=>{
+    const c=consById(assignR[arr+"|"+nom+"::"+n]), col=c?c.color:"#1d4ed8";
+    (lines||[]).forEach(l=>{
+      L.polyline(l,{color:"#fff",weight:4,opacity:.55,interactive:false}).addTo(roadsLayer); // halo lisibilité
+      L.polyline(l,{color:col,weight:2.5,opacity:.95,interactive:false}).addTo(roadsLayer);
+    });
+  });
+  roadsLayer.addTo(map); roadsLayer.bringToFront();
+  showRoadLegend(true);
+  roadInfo={arr,nom,names:Object.keys(data.streets||{}).sort((a,b)=>a.localeCompare(b,"fr"))};
+  renderSide();
+}
+function showRoadLegend(on){
+  let el=document.getElementById("roadLegend");
+  if(!on){ if(el) el.remove(); return; }
+  if(!el){ el=document.createElement("div"); el.id="roadLegend"; el.className="road-legend"; document.getElementById("mapWrap").appendChild(el); }
+  el.innerHTML='<b>Rues</b>'
+    +'<div><i style="background:#1d4ed8"></i>Rue nommée</div>'
+    +'<div><i style="background:#ea580c;opacity:.7"></i>Segment sans nom</div>'
+    +'<div class="rl-note">couleur = conseiller si affectée</div>';
+}
+function renderConsStreets(){
+  if(consStreetLayer){ map.removeLayer(consStreetLayer); consStreetLayer=null; }
+  if(view!=="affect"||!window.RDS) return;
+  const keys=Object.keys(assignR); if(!keys.length) return;
+  consStreetLayer=L.featureGroup();
+  keys.forEach(rk=>{
+    const m=rk.match(/^([^|]+)\|(.+)::(.+)$/); if(!m) return;
+    const arr=m[1],nom=m[2],rue=m[3],cid=assignR[rk];
+    if(selCons&&cid!==selCons) return;
+    const d=window.RDS[arr+"|"+nom], lines=d&&d.streets&&d.streets[rue]||[], c=consById(cid);
+    lines.forEach(l=>L.polyline(l,{color:c?c.color:"#111827",weight:3,opacity:.95,interactive:false}).addTo(consStreetLayer));
+  });
+  consStreetLayer.addTo(map);
+}
+
+/* ---- ajout de points ---- */
+function armAdd(on){
+  armed=on;
+  const b=document.getElementById("btnAdd");
+  b.classList.toggle("armed",on); b.textContent=on?"✕ Annuler":"➕ Ajouter un point";
+  document.getElementById("hint").classList.toggle("show",on);
+  map.getContainer().style.cursor=on?"crosshair":"";
+}
+function clearTemp(){ if(tempMarker){ markerLayer.removeLayer(tempMarker); tempMarker=null; } }
+map.on("click",e=>{ if(!armed) return; armAdd(false); clearTemp(); tempMarker=L.marker(e.latlng,{icon:dot("#111",22),zIndexOffset:1000}).addTo(markerLayer); openForm(null,e.latlng.lat,e.latlng.lng); });
+
+function geolocate(){
+  if(!navigator.geolocation){ toast("⚠️ GPS indisponible"); return; }
+  toast("📍 Localisation…");
+  navigator.geolocation.getCurrentPosition(
+    pos=>{ const {latitude:lat,longitude:lng}=pos.coords; map.setView([lat,lng],17); clearTemp(); tempMarker=L.marker([lat,lng],{icon:dot("#111",22),zIndexOffset:1000}).addTo(markerLayer); openForm(null,lat,lng); },
+    err=>{ toast("⚠️ "+(err.code===1?"GPS refusé":"Position indisponible")+" — placez le point à la main"); },
+    {enableHighAccuracy:true,timeout:10000,maximumAge:0}
+  );
+}
+
+/* ============================================================
+   FORMULAIRE
+   ============================================================ */
+function fillSelect(sel,arr,useKey){ sel.innerHTML=""; arr.forEach(o=>{ const op=document.createElement("option"); if(useKey){op.value=o.key;op.textContent=o.nom;}else{op.value=o;op.textContent=o;} sel.appendChild(op); }); }
+function updateQuartierList(arrKey){ document.getElementById("quartierList").innerHTML=(quartiersByArr[arrKey]||[]).map(q=>`<option value="${esc(q)}">`).join(""); }
+function openForm(point,lat,lng){
+  editingId=point?point.id:null; draftLat=point?point.lat:lat; draftLng=point?point.lng:lng;
+  document.getElementById("formTitle").textContent=point?"Modifier le point de vente":"Nouveau point de vente";
+  document.getElementById("f_nom").value=point?.nom||"";
+  document.getElementById("f_type").value=point?.type||TYPES[0];
+  document.getElementById("f_etat").value=point?.etat||ETATS[0];
+  document.getElementById("f_arr").value=point?.arr||"autre";
+  updateQuartierList(point?.arr||"autre");
+  document.getElementById("f_quartier").value=point?.quartier||"";
+  document.getElementById("f_tel").value=point?.tel||"";
+  document.getElementById("f_statut").value=point?.statut||STATUTS[0];
+  document.getElementById("f_adresse").value=point?.adresse||"";
+  document.getElementById("f_notes").value=point?.notes||"";
+  document.getElementById("f_coords").textContent=draftLat!=null?`${draftLat.toFixed(5)}, ${draftLng.toFixed(5)}`:"Position non définie";
+  const c=point?consById(consOfPoint(point)):null;
+  document.getElementById("f_cons").textContent=c?("👤 "+c.nom):"";
+  document.getElementById("formDelete").style.display=point?"block":"none";
+  document.getElementById("overlay").classList.add("show");
+  setTimeout(()=>document.getElementById("f_nom").focus(),50);
+}
+function closeForm(){ document.getElementById("overlay").classList.remove("show"); }
+function saveForm(){
+  const nom=document.getElementById("f_nom").value.trim();
+  if(!nom){ toast("⚠️ Le nom est obligatoire"); return; }
+  if(draftLat==null){ toast("⚠️ Position manquante"); return; }
+  const etat=document.getElementById("f_etat").value;
+  const data={ nom, type:document.getElementById("f_type").value, etat,
+    arr:document.getElementById("f_arr").value, quartier:document.getElementById("f_quartier").value.trim(),
+    tel:document.getElementById("f_tel").value.trim(), statut:document.getElementById("f_statut").value,
+    adresse:document.getElementById("f_adresse").value.trim(), notes:document.getElementById("f_notes").value.trim(),
+    lat:draftLat, lng:draftLng };
+  if(editingId){
+    const p=points.find(x=>x.id===editingId); const was=p.etat;
+    Object.assign(p,data,{updatedAt:Date.now()});
+    if(etat!=="À visiter"&&(was!==etat||!p.dateVisite)) p.dateVisite=Date.now();
+    if(etat==="À visiter") p.dateVisite=null;
+    toast("✔️ Point mis à jour");
+  }else{
+    const p={id:uid(),...data,createdAt:Date.now(),dateVisite:etat!=="À visiter"?Date.now():null};
+    points.push(p); toast("✔️ Point ajouté");
+  }
+  savePoints(); closeForm(); clearTemp(); refresh();
+}
+function deletePoint(){
+  if(!editingId) return;
+  if(!confirm("Supprimer ce point de vente ?")) return;
+  points=points.filter(x=>x.id!==editingId);
+  savePoints(); closeForm(); refresh(); toast("🗑️ Supprimé");
+}
+function setEtat(id,etat){
+  const p=points.find(x=>x.id===id); if(!p) return;
+  p.etat=etat; p.dateVisite=etat!=="À visiter"?Date.now():null;
+  savePoints(); refresh(); toast("✔️ "+p.nom+" : "+etat);
+}
+
+/* ============================================================
+   NAVIGATION ENTRE VUES
+   ============================================================ */
+function setView(v){
+  view=v;
+  document.querySelectorAll(".rail button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));
+  const mapViews=(v==="map"||v==="affect");
+  document.getElementById("side").style.display=mapViews?"flex":"none";
+  document.getElementById("mapWrap").style.display=mapViews?"block":"none";
+  document.getElementById("pageWrap").style.display=mapViews?"none":"block";
+  document.getElementById("side").classList.remove("open");
+  selCons=null; clearRoads();
+  if(mapViews){
+    focusArr=null; filters.arr=new Set(ARRONDISSEMENTS.map(a=>a.key)); filters.quartier=undefined;
+    renderSide(); renderMarkers(); renderQuartierZones(null); renderConsStreets();
+    setTimeout(()=>map.invalidateSize(),60);
+  } else {
+    if(v==="dash") renderDashboard();
+    else if(v==="suivi") renderSuivi();
+    else if(v==="data") renderData();
+  }
+}
+function refresh(){
+  if(view==="map"||view==="affect"){ renderMarkers(); renderQuartierZones(focusArr); renderConsStreets(); renderSide(); }
+  else if(view==="dash") renderDashboard();
+  else if(view==="suivi") renderSuivi();
+}
+
+/* ============================================================
+   PANNEAU LATÉRAL (Carte / Affectation)
+   ============================================================ */
+function renderSide(){
+  const el=document.getElementById("sideScroll"); el.innerHTML="";
+  if(view==="map") renderSideMap(el); else renderSideAffect(el);
+}
+function h(el,tag,cls,txt){ const n=document.createElement(tag); if(cls)n.className=cls; if(txt!=null)n.textContent=txt; el.appendChild(n); return n; }
+
+function renderSideMap(el){
+  const s=document.createElement("div"); s.className="search";
+  s.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>';
+  const inp=document.createElement("input"); inp.type="search"; inp.placeholder="Rechercher un commerce…"; inp.value=filters.search;
+  inp.oninput=()=>{ filters.search=inp.value; renderMarkers(); };
+  s.appendChild(inp); el.appendChild(s);
+
+  h(el,"h2",null,"Zones · Arrondissements");
+  const zl=document.createElement("div"); el.appendChild(zl);
+  const counts={}; points.forEach(p=>counts[p.arr||"autre"]=(counts[p.arr||"autre"]||0)+1);
+  if(focusArr){ const b=h(zl,"div","showall","↩︎ Toutes les zones"); b.onclick=showAllZones; }
+  ARRONDISSEMENTS.forEach(a=>{
+    if(a.key==="autre" && !(counts.autre) && !(quartiersByArr.autre||[]).length) return; // masquer "Non défini" si vide
+    const isF=focusArr===a.key, dim=focusArr&&!isF;
+    const r=document.createElement("div"); r.className="zone-row"+(isF?" active":"")+(dim?" off":"");
+    r.innerHTML=`<span class="dot" style="background:${a.color}"></span><span class="nm">${esc(a.nom)}</span><span class="pill">${counts[a.key]||0}</span>`;
+    r.onclick=()=>focusArrondissement(a.key); zl.appendChild(r);
+    if(isF){
+      const qc={}; points.forEach(p=>{ if((p.arr||"autre")===a.key&&p.quartier) qc[p.quartier]=(qc[p.quartier]||0)+1; });
+      const names=[...new Set([...(quartiersByArr[a.key]||[]),...Object.keys(qc)])].sort((x,y)=>x.localeCompare(y,"fr"));
+      const all=document.createElement("div"); all.className="q-row"+(filters.quartier?"":" active");
+      all.innerHTML=`<span class="qdot" style="background:${a.color}"></span><span>Tous les quartiers</span><span class="pill">${counts[a.key]||0}</span>`;
+      all.onclick=()=>setQuartier(""); zl.appendChild(all);
+      names.forEach(q=>{
+        const qr=document.createElement("div"); qr.className="q-row"+(filters.quartier===q?" active":"");
+        qr.innerHTML=`<span class="qdot" style="background:${qColor[a.key+'|'+q]||'#cbd5e1'}"></span><span>${esc(q)}</span><span class="pill">${qc[q]||0}</span>`;
+        qr.onclick=()=>setQuartier(q); zl.appendChild(qr);
+        if(filters.quartier===q && roadInfo && roadInfo.arr===a.key && roadInfo.nom===q){
+          const rl=document.createElement("div"); rl.className="road-list";
+          const hd=document.createElement("div"); hd.className="cons-hint"; hd.textContent="🛣️ "+roadInfo.names.length+" rues"; rl.appendChild(hd);
+          roadInfo.names.forEach(n=>{ const d=document.createElement("div"); d.className="road-item"; d.textContent=n; rl.appendChild(d); });
+          zl.appendChild(rl);
+        }
+      });
+    }
+  });
+  h(el,"h2",null,"Type de commerce");
+  const tc=document.createElement("div"); tc.className="chips"; el.appendChild(tc);
+  TYPES.forEach(t=>{ const on=filters.type.has(t); const c=document.createElement("span"); c.className="chip"+(on?"":" off"); c.textContent=t; c.onclick=()=>{ on?filters.type.delete(t):filters.type.add(t); renderMarkers(); renderSide(); }; tc.appendChild(c); });
+}
+function focusArrondissement(key){
+  focusArr=key; filters.arr=new Set([key]); filters.quartier=""; clearRoads(); document.getElementById("side").classList.remove("open");
+  renderMarkers(); renderQuartierZones(key); renderSide();
+  if(arrBounds[key]) map.fitBounds(arrBounds[key].pad(.05));
+}
+function showAllZones(){ focusArr=null; filters.arr=new Set(ARRONDISSEMENTS.map(a=>a.key)); filters.quartier=""; clearRoads(); renderMarkers(); renderQuartierZones(null); renderSide(); const v=visiblePoints(); if(v.length) map.fitBounds(L.latLngBounds(v.map(p=>[p.lat,p.lng])).pad(.2)); else map.setView(RABAT,13); }
+function setQuartier(q){
+  filters.quartier=q; clearRoads();
+  if(q&&focusArr){ const f=quartierFeature(focusArr,q); if(f){ const b=L.geoJSON(f).getBounds(); if(b.isValid()) map.fitBounds(b.pad(.05)); } showRoads(focusArr,q); }
+  else if(focusArr&&arrBounds[focusArr]) map.fitBounds(arrBounds[focusArr].pad(.05));
+  renderMarkers(); renderSide();
+}
+
+/* ---- panneau Affectation ---- */
+function consLoad(id){ let q=0,r=0,p=0,v=0; quartierList().forEach(x=>{ if(assignQ[x.arr+"|"+x.nom]===id){ q++; r+=ruesInQuartier(x.arr,x.nom); } }); points.forEach(pt=>{ if(consOfPoint(pt)===id){ p++; if(pt.etat==="Visité") v++; } }); return {q,r,p,v}; }
+function consBounds(id){ const fs=(window.QRT_GEO&&window.QRT_GEO.features||[]).filter(f=>assignQ[f.properties.arr+"|"+f.properties.nom]===id); return fs.length?L.geoJSON({type:"FeatureCollection",features:fs}).getBounds():null; }
+function newColor(i){ return CONS_COLORS[i]||"hsl("+Math.round((i*137.508)%360)+",62%,46%)"; }
+function addConseiller(){ conseillers.push({id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,5),nom:"Conseiller "+(conseillers.length+1),color:newColor(conseillers.length)}); saveCons(); renderSide(); }
+function deleteConseiller(id){
+  if(conseillers.length<=1){ toast("Au moins un conseiller"); return; }
+  const c=consById(id); if(!confirm("Supprimer "+(c?c.nom:"")+" ? Ses affectations seront libérées.")) return;
+  conseillers=conseillers.filter(x=>x.id!==id);
+  Object.keys(assignQ).forEach(k=>{ if(assignQ[k]===id) delete assignQ[k]; });
+  Object.keys(assignR).forEach(k=>{ if(assignR[k]===id) delete assignR[k]; });
+  if(selCons===id) selCons=null;
+  saveCons(); renderMarkers(); renderQuartierZones(null); renderConsStreets(); renderSide();
+}
+function autoBalance(crit){
+  const qs=quartierList().map(q=>({...q,w:crit==="points"?pointsInQuartier(q.arr,q.nom):crit==="rues"?ruesInQuartier(q.arr,q.nom):1})).sort((a,b)=>b.w-a.w);
+  const load=conseillers.map(c=>({id:c.id,t:0})); assignQ={};
+  qs.forEach(q=>{ load.sort((a,b)=>a.t-b.t); load[0].t+=(q.w||0)+0.01; assignQ[q.arr+"|"+q.nom]=load[0].id; });
+  saveCons();
+}
+function renderSideAffect(el){
+  h(el,"h2",null,"Répartition automatique");
+  const tools=document.createElement("div"); tools.className="cons-tools";
+  const sel=document.createElement("select"); sel.className="select";
+  sel.innerHTML='<option value="points">Par points de vente</option><option value="rues">Par nb de rues</option><option value="quartiers">Par nb de quartiers</option>';
+  const btn=document.createElement("button"); btn.className="btn primary sm"; btn.textContent="⚖️ Répartir";
+  btn.onclick=()=>{ autoBalance(sel.value); selCons=null; renderMarkers(); renderQuartierZones(null); renderConsStreets(); renderSide(); toast("Quartiers répartis"); };
+  tools.append(sel,btn); el.appendChild(tools);
+  h(el,"div","cons-hint","Choisissez un critère puis « Répartir ». Ajustez ensuite à la main plus bas.");
+
+  h(el,"h2",null,"Conseillers ("+conseillers.length+")");
+  conseillers.forEach(c=>{
+    const s=consLoad(c.id), pct=s.p?Math.round(100*s.v/s.p):0;
+    const r=document.createElement("div"); r.className="cons-row"+(selCons===c.id?" active":"");
+    const d=document.createElement("span"); d.className="dot"; d.style.background=c.color;
+    const nm=document.createElement("input"); nm.className="cons-name"; nm.value=c.nom; nm.onclick=e=>e.stopPropagation(); nm.onchange=()=>{ c.nom=nm.value.trim()||c.nom; saveCons(); renderSide(); refresh(); };
+    const st=document.createElement("span"); st.className="cons-stat"; st.textContent=s.q+"q · "+s.r+"r · "+s.p+"pdv";
+    const del=document.createElement("button"); del.className="btn ghost sm"; del.textContent="✕"; del.onclick=e=>{ e.stopPropagation(); deleteConseiller(c.id); };
+    r.append(d,nm,st,del);
+    r.onclick=()=>{ selCons=selCons===c.id?null:c.id; renderMarkers(); renderQuartierZones(null); renderConsStreets(); renderSide(); const b=selCons&&consBounds(selCons); if(b&&b.isValid()) map.fitBounds(b.pad(.1)); };
+    el.appendChild(r);
+  });
+  const addb=document.createElement("button"); addb.className="btn block sm"; addb.style.margin="6px 0"; addb.textContent="➕ Ajouter un conseiller"; addb.onclick=addConseiller; el.appendChild(addb);
+
+  h(el,"h2",null,"Affectation des quartiers");
+  ARRONDISSEMENTS.forEach(a=>{
+    const qs=quartiersByArr[a.key]||[]; if(!qs.length) return;
+    const ah=document.createElement("div"); ah.className="arr-head";
+    const ad=document.createElement("span"); ad.className="dot"; ad.style.cssText="width:12px;height:12px;background:"+a.color; ah.append(ad,document.createTextNode(a.nom)); el.appendChild(ah);
+    qs.forEach(nom=>{
+      const key=a.key+"|"+nom;
+      const wrap=document.createElement("div"); wrap.className="assign-row";
+      const lab=document.createElement("span"); lab.className="assign-name"; lab.textContent=nom;
+      const dd=document.createElement("select"); dd.className="select sm-select";
+      dd.innerHTML='<option value="">—</option>'+conseillers.map(c=>'<option value="'+c.id+'">'+esc(c.nom)+'</option>').join("");
+      dd.value=assignQ[key]||"";
+      dd.onchange=()=>{ if(dd.value)assignQ[key]=dd.value; else delete assignQ[key]; saveCons(); renderMarkers(); renderQuartierZones(null); renderSide(); };
+      const rb=document.createElement("button"); rb.className="btn ghost sm"; rb.textContent=(consExpanded.has(key)?"▾":"▸")+" rues";
+      rb.onclick=()=>{ consExpanded.has(key)?consExpanded.delete(key):consExpanded.add(key); renderSide(); };
+      wrap.append(lab,dd,rb); el.appendChild(wrap);
+      if(consExpanded.has(key)){
+        const d=window.RDS&&window.RDS[key], names=d?Object.keys(d.streets||{}).sort((x,y)=>x.localeCompare(y,"fr")):[];
+        const box=document.createElement("div"); box.className="street-assign";
+        if(!names.length) h(box,"div","cons-hint","Aucune rue nommée.");
+        names.forEach(rn=>{
+          const sr=document.createElement("div"); sr.className="assign-row sub";
+          const sl=document.createElement("span"); sl.className="assign-name"; sl.textContent=rn;
+          const sd=document.createElement("select"); sd.className="select sm-select";
+          sd.innerHTML='<option value="">(comme le quartier)</option>'+conseillers.map(c=>'<option value="'+c.id+'">'+esc(c.nom)+'</option>').join("");
+          sd.value=assignR[key+"::"+rn]||"";
+          sd.onchange=()=>{ if(sd.value)assignR[key+"::"+rn]=sd.value; else delete assignR[key+"::"+rn]; saveCons(); renderConsStreets(); };
+          sr.append(sl,sd); box.appendChild(sr);
+        });
+        el.appendChild(box);
+      }
+    });
+  });
+}
+
+/* ============================================================
+   VUE TABLEAU DE BORD
+   ============================================================ */
+function fmtDate(t){ if(!t) return "—"; const d=new Date(t); return d.toLocaleDateString("fr-FR",{day:"2-digit",month:"short"}); }
+function etatBadge(e){ const cls=e==="Visité"?"b-visite":e==="Injoignable"?"b-injoign":"b-avisiter"; return `<span class="badge ${cls}">${esc(e||"À visiter")}</span>`; }
+function barChart(data){
+  const max=Math.max(1,...data.map(d=>d.value));
+  return data.map(d=>`<div class="bar"><span class="bl" title="${esc(d.label)}">${esc(d.label)}</span><span class="bt"><span style="width:${Math.round(100*d.value/max)}%;background:${d.color||'var(--brand)'}"></span></span><span class="bv">${d.value}</span></div>`).join("");
+}
+function renderDashboard(){
+  const el=document.getElementById("pageWrap");
+  const total=points.length;
+  const assigned=points.filter(p=>consOfPoint(p)).length;
+  const visited=points.filter(p=>p.etat==="Visité").length;
+  const qTotal=quartierList().length, qAssigned=Object.keys(assignQ).length;
+  const pct=total?Math.round(100*visited/total):0;
+
+  const byArr=ARRONDISSEMENTS.filter(a=>a.key!=="autre"||points.some(p=>(p.arr||"autre")==="autre")).map(a=>({label:a.nom,value:points.filter(p=>(p.arr||"autre")===a.key).length,color:a.color}));
+  const byCons=conseillers.map(c=>({label:c.nom,value:points.filter(p=>consOfPoint(p)===c.id).length,color:c.color})).sort((a,b)=>b.value-a.value);
+  const byEtat=ETATS.map((e,i)=>({label:e,value:points.filter(p=>(p.etat||"À visiter")===e).length,color:["#d97706","#16a34a","#dc2626"][i]}));
+
+  let qfq=`<div class="card"><h3>👥 Qui fait quoi</h3><div class="tbl-wrap" style="max-height:none;border:none;box-shadow:none"><table class="tbl"><thead><tr><th>Conseiller</th><th>Quartiers</th><th>Rues</th><th>Points</th><th>Visités</th><th>Avancement</th></tr></thead><tbody>`;
+  conseillers.forEach(c=>{ const s=consLoad(c.id), p=s.p?Math.round(100*s.v/s.p):0;
+    qfq+=`<tr><td><span class="badge" style="background:${c.color};color:#fff">${esc(c.nom)}</span></td><td>${s.q}</td><td>${s.r}</td><td>${s.p}</td><td>${s.v}</td><td style="min-width:120px"><div class="loadbar"><span style="width:${p}%;background:${c.color}"></span></div><span class="mini">${p}%</span></td></tr>`; });
+  const unq=quartierList().filter(q=>!assignQ[q.arr+"|"+q.nom]).length;
+  qfq+=`</tbody></table></div>${unq?`<div class="cons-hint">⚠️ ${unq} quartier(s) non affecté(s).</div>`:""}</div>`;
+
+  el.innerHTML=`
+    <h1 class="page-h">Tableau de bord</h1>
+    <p class="page-sub">Vue d'ensemble de la couverture commerciale de Rabat.</p>
+    <div class="kpis">
+      <div class="kpi accent"><div class="v">${total}</div><div class="l">Points de vente</div></div>
+      <div class="kpi"><div class="v">${visited}</div><div class="l">Visités (${pct}%)</div></div>
+      <div class="kpi"><div class="v">${assigned}</div><div class="l">Points affectés</div></div>
+      <div class="kpi"><div class="v">${conseillers.length}</div><div class="l">Conseillers</div></div>
+      <div class="kpi"><div class="v">${qAssigned}/${qTotal}</div><div class="l">Quartiers affectés</div></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Points par arrondissement</h3>${barChart(byArr)}</div>
+      <div class="card"><h3>État des visites</h3>${barChart(byEtat)}</div>
+    </div>
+    <div class="card"><h3>Points par conseiller</h3>${byCons.some(d=>d.value)?barChart(byCons):'<div class="cons-hint">Aucun point affecté. Allez dans Affectation → Répartir.</div>'}</div>
+    ${qfq}`;
+}
+
+/* ============================================================
+   VUE SUIVI
+   ============================================================ */
+function renderSuivi(){
+  const el=document.getElementById("pageWrap");
+  let rows=points.slice();
+  const f=suiviFilter;
+  if(f.search){ const q=f.search.toLowerCase(); rows=rows.filter(p=>(p.nom+" "+(p.adresse||"")+" "+(p.tel||"")+" "+(p.quartier||"")).toLowerCase().includes(q)); }
+  if(f.arr) rows=rows.filter(p=>(p.arr||"autre")===f.arr);
+  if(f.etat) rows=rows.filter(p=>(p.etat||"À visiter")===f.etat);
+  if(f.cons) rows=rows.filter(p=>consOfPoint(p)===f.cons || (f.cons==="none"&&!consOfPoint(p)));
+  const sk=suiviSort.k, dir=suiviSort.dir;
+  const val=p=>({nom:p.nom||"",type:p.type||"",arr:(ARR_BY_KEY[p.arr]||ARR_BY_KEY.autre).nom,quartier:p.quartier||"",cons:(consById(consOfPoint(p))||{}).nom||"",etat:p.etat||"",date:p.dateVisite||0}[sk]);
+  rows.sort((a,b)=>{ const x=val(a),y=val(b); return (x>y?1:x<y?-1:0)*dir; });
+
+  const th=(k,lbl)=>`<th data-sort="${k}">${lbl}${sk===k?(dir>0?" ▲":" ▼"):""}</th>`;
+  let body=rows.map(p=>{
+    const c=consById(consOfPoint(p));
+    return `<tr data-id="${p.id}">
+      <td><b>${esc(p.nom)}</b></td>
+      <td class="mini">${esc(p.type||"")}</td>
+      <td>${esc((ARR_BY_KEY[p.arr]||ARR_BY_KEY.autre).nom)}</td>
+      <td class="mini">${esc(p.quartier||"—")}</td>
+      <td>${c?`<span class="badge" style="background:${c.color};color:#fff">${esc(c.nom)}</span>`:'<span class="mini">—</span>'}</td>
+      <td><select class="select sm-select etat-sel" data-id="${p.id}">${ETATS.map(e=>`<option ${((p.etat||"À visiter")===e)?"selected":""}>${e}</option>`).join("")}</select></td>
+      <td class="mini">${fmtDate(p.dateVisite)}</td>
+      <td class="mini">${esc(p.tel||"")}</td>
+      <td style="white-space:nowrap"><button class="btn ghost sm go" data-id="${p.id}">📍</button><button class="btn ghost sm ed" data-id="${p.id}">✏️</button></td>
+    </tr>`;
+  }).join("");
+  if(!rows.length) body=`<tr><td colspan="9" class="cons-hint" style="padding:20px">Aucun point. ${points.length?"Modifiez les filtres.":"Ajoutez des points depuis la Carte."}</td></tr>`;
+
+  el.innerHTML=`
+    <h1 class="page-h">Suivi des visites</h1>
+    <p class="page-sub">${rows.length} point(s) affiché(s) · ${points.filter(p=>p.etat==="Visité").length} visités au total.</p>
+    <div class="tbl-tools">
+      <input class="select" id="sv_search" placeholder="🔍 Rechercher…" value="${esc(f.search)}">
+      <select class="select" id="sv_arr"><option value="">Tous arrondissements</option>${ARRONDISSEMENTS.map(a=>`<option value="${a.key}" ${f.arr===a.key?"selected":""}>${esc(a.nom)}</option>`).join("")}</select>
+      <select class="select" id="sv_etat"><option value="">Tous états</option>${ETATS.map(e=>`<option ${f.etat===e?"selected":""}>${e}</option>`).join("")}</select>
+      <select class="select" id="sv_cons"><option value="">Tous conseillers</option><option value="none" ${f.cons==="none"?"selected":""}>(non affecté)</option>${conseillers.map(c=>`<option value="${c.id}" ${f.cons===c.id?"selected":""}>${esc(c.nom)}</option>`).join("")}</select>
+      <button class="btn sm" id="sv_export">⬇️ Exporter la sélection</button>
+    </div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr>${th("nom","Nom")}${th("type","Type")}${th("arr","Arrond.")}${th("quartier","Quartier")}${th("cons","Conseiller")}${th("etat","État")}${th("date","Visite")}<th>Tél</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+
+  document.getElementById("sv_search").oninput=e=>{ suiviFilter.search=e.target.value; renderSuivi(); document.getElementById("sv_search").focus(); };
+  document.getElementById("sv_arr").onchange=e=>{ suiviFilter.arr=e.target.value; renderSuivi(); };
+  document.getElementById("sv_etat").onchange=e=>{ suiviFilter.etat=e.target.value; renderSuivi(); };
+  document.getElementById("sv_cons").onchange=e=>{ suiviFilter.cons=e.target.value; renderSuivi(); };
+  document.getElementById("sv_export").onclick=()=>exportPoints(rows);
+  el.querySelectorAll("th[data-sort]").forEach(t=>t.onclick=()=>{ const k=t.dataset.sort; if(suiviSort.k===k) suiviSort.dir*=-1; else {suiviSort.k=k;suiviSort.dir=1;} renderSuivi(); });
+  el.querySelectorAll(".etat-sel").forEach(s=>s.onchange=()=>setEtat(s.dataset.id,s.value));
+  el.querySelectorAll(".ed").forEach(b=>b.onclick=()=>{ const p=points.find(x=>x.id===b.dataset.id); if(p) openForm(p); });
+  el.querySelectorAll(".go").forEach(b=>b.onclick=()=>{ const p=points.find(x=>x.id===b.dataset.id); if(p){ setView("map"); setTimeout(()=>{ map.setView([p.lat,p.lng],17); },120); } });
+}
+
+/* ============================================================
+   VUE DONNÉES
+   ============================================================ */
+function renderData(){
+  const el=document.getElementById("pageWrap");
+  el.innerHTML=`
+    <h1 class="page-h">Données</h1>
+    <p class="page-sub">Import, export et sauvegarde. Tout est stocké sur cet appareil.</p>
+    <div class="grid2">
+      <div class="card"><h3>📤 Export</h3>
+        <button class="btn block" id="d_exp" style="margin-bottom:10px">⬇️ Exporter les points (Excel / CSV)</button>
+        <button class="btn block" id="d_tour" style="margin-bottom:10px">⬇️ Exporter les tournées (CSV)</button>
+        <button class="btn block" id="d_json">💾 Sauvegarde complète (JSON)</button>
+      </div>
+      <div class="card"><h3>📥 Import</h3>
+        <button class="btn block" id="d_imp" style="margin-bottom:10px">⬆️ Importer des points (CSV)</button>
+        <button class="btn block" id="d_rest">♻️ Restaurer une sauvegarde (JSON)</button>
+        <div class="cons-hint" style="margin-top:10px">Le CSV doit contenir les colonnes <b>latitude</b> et <b>longitude</b>.</div>
+      </div>
+    </div>
+    <div class="card"><h3>📊 Résumé</h3>
+      <div class="mini">${points.length} points · ${points.filter(p=>p.etat==="Visité").length} visités · ${conseillers.length} conseillers · ${quartierList().length} quartiers · ${Object.keys(assignQ).length} quartiers affectés</div>
+    </div>`;
+  document.getElementById("d_exp").onclick=()=>exportPoints(points);
+  document.getElementById("d_tour").onclick=exportTournees;
+  document.getElementById("d_json").onclick=exportJSON;
+  document.getElementById("d_imp").onclick=()=>document.getElementById("fileInput").click();
+  document.getElementById("d_rest").onclick=()=>document.getElementById("jsonInput").click();
+}
+
+/* ============================================================
+   IMPORT / EXPORT
+   ============================================================ */
+const CSV_COLS=[["nom","nom"],["type","type"],["arrondissement","arr"],["quartier","quartier"],["telephone","tel"],["statut","statut"],["etat","etat"],["adresse","adresse"],["notes","notes"],["latitude","lat"],["longitude","lng"]];
+function download(content,filename,mime){ const b=new Blob([content],{type:mime+";charset=utf-8"}); const u=URL.createObjectURL(b); const a=document.createElement("a"); a.href=u; a.download=filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),1000); }
+function exportPoints(list){
+  if(!list.length){ toast("Aucun point à exporter"); return; }
+  const head=CSV_COLS.map(c=>c[0]).concat(["date_visite","conseiller"]).join(";");
+  const lines=list.map(p=>{
+    const base=CSV_COLS.map(([col,key])=>{ let v=key==="arr"?(ARR_BY_KEY[p.arr]||ARR_BY_KEY.autre).nom:p[key]; v=v==null?"":String(v); return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; });
+    base.push(p.dateVisite?new Date(p.dateVisite).toISOString().slice(0,10):"");
+    base.push((consById(consOfPoint(p))||{}).nom||"");
+    return base.join(";");
+  });
+  download("\uFEFF"+head+"\n"+lines.join("\n"),"points-vente-rabat.csv","text/csv"); toast("⬇️ Export CSV");
+}
+function exportTournees(){
+  const rows=[["Conseiller","Arrondissement","Quartier","Niveau","Rue","Points","Visités"]];
+  quartierList().forEach(q=>{ const c=consById(assignQ[q.arr+"|"+q.nom]); const pts=points.filter(p=>(p.arr||"autre")===q.arr&&(p.quartier||"")===q.nom); const v=pts.filter(p=>p.etat==="Visité").length;
+    rows.push([c?c.nom:"(non affecté)",(ARR_BY_KEY[q.arr]||ARR_BY_KEY.autre).nom,q.nom,"Quartier","",pts.length,v]); });
+  Object.keys(assignR).forEach(rk=>{ const m=rk.match(/^([^|]+)\|(.+)::(.+)$/); if(!m) return; const c=consById(assignR[rk]); rows.push([c?c.nom:"(non affecté)",(ARR_BY_KEY[m[1]]||ARR_BY_KEY.autre).nom,m[2],"Rue",m[3],"",""]); });
+  const csv="\uFEFF"+rows.map(r=>r.map(v=>{v=String(v==null?"":v); return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}).join(";")).join("\n");
+  download(csv,"tournees-conseillers.csv","text/csv"); toast("⬇️ Tournées exportées");
+}
+function exportJSON(){ download(JSON.stringify({points,conseillers,assign:{q:assignQ,r:assignR}},null,2),"sauvegarde-map-zoon.json","application/json"); toast("💾 Sauvegarde JSON"); }
+function parseCSV(text){
+  text=text.replace(/^\uFEFF/,""); const rows=[]; let row=[],cell="",q=false;
+  const first=text.split("\n")[0], sep=(first.split(";").length>=first.split(",").length)?";":",";
+  for(let i=0;i<text.length;i++){ const ch=text[i];
+    if(q){ if(ch==='"'){ if(text[i+1]==='"'){cell+='"';i++;} else q=false; } else cell+=ch; }
+    else if(ch==='"') q=true; else if(ch===sep){ row.push(cell); cell=""; }
+    else if(ch==="\n"){ row.push(cell); rows.push(row); row=[]; cell=""; } else if(ch!=="\r") cell+=ch; }
+  if(cell!==""||row.length){ row.push(cell); rows.push(row); }
+  return rows.filter(r=>r.some(c=>c.trim()!==""));
+}
+function importCSV(text){
+  const rows=parseCSV(text); if(rows.length<2){ toast("⚠️ Fichier vide"); return; }
+  const head=rows[0].map(h=>h.trim().toLowerCase()); const idx=k=>head.findIndex(h=>h===k||h.startsWith(k.slice(0,4)));
+  const iLat=idx("latitude"), iLng=idx("longitude");
+  if(iLat<0||iLng<0){ toast("⚠️ Colonnes latitude/longitude introuvables"); return; }
+  const col={}; CSV_COLS.forEach(([c,key])=>col[key]=idx(c)); let n=0;
+  for(let r=1;r<rows.length;r++){ const row=rows[r];
+    const lat=parseFloat((row[iLat]||"").replace(",", ".")), lng=parseFloat((row[iLng]||"").replace(",", "."));
+    if(isNaN(lat)||isNaN(lng)) continue;
+    const arrNom=(row[col.arr]||"").trim().toLowerCase(); const arr=(ARRONDISSEMENTS.find(a=>a.nom.toLowerCase()===arrNom)||{}).key||"autre";
+    const etat=ETATS.includes((row[col.etat]||"").trim())?(row[col.etat]||"").trim():"À visiter";
+    points.push({ id:uid(), nom:(row[col.nom]||"Sans nom").trim(), type:(row[col.type]||TYPES[0]).trim(), arr,
+      quartier:(col.quartier>=0?(row[col.quartier]||""):"").trim(), tel:(row[col.tel]||"").trim(),
+      statut:(row[col.statut]||STATUTS[0]).trim(), etat, dateVisite:etat!=="À visiter"?Date.now():null,
+      adresse:(row[col.adresse]||"").trim(), notes:(row[col.notes]||"").trim(), lat, lng, createdAt:Date.now() }); n++;
+  }
+  savePoints(); refresh();
+  if(n&&(view==="map")){ const v=visiblePoints(); if(v.length) map.fitBounds(L.latLngBounds(v.map(p=>[p.lat,p.lng])).pad(.2)); }
+  toast(n?`⬆️ ${n} point(s) importé(s)`:"Aucune ligne valide");
+}
+
+/* ============================================================
+   TOAST + ÉVÉNEMENTS
+   ============================================================ */
+let toastT; function toast(m){ const t=document.getElementById("toast"); t.textContent=m; t.classList.add("show"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("show"),2600); }
+
+document.querySelectorAll(".rail button").forEach(b=>b.onclick=()=>setView(b.dataset.view));
+document.getElementById("btnMenu").onclick=()=>document.getElementById("side").classList.toggle("open");
+document.getElementById("btnAdd").onclick=()=>{ clearTemp(); armAdd(!armed); document.getElementById("side").classList.remove("open"); };
+document.getElementById("hintCancel").onclick=()=>armAdd(false);
+document.getElementById("btnGeo").onclick=geolocate;
+document.getElementById("fabAdd").onclick=()=>{ clearTemp(); armAdd(!armed); };
+document.getElementById("fabGeo").onclick=geolocate;
+document.getElementById("formClose").onclick=()=>{ closeForm(); clearTemp(); };
+document.getElementById("formSave").onclick=saveForm;
+document.getElementById("formDelete").onclick=deletePoint;
+document.getElementById("f_arr").onchange=e=>updateQuartierList(e.target.value);
+document.getElementById("overlay").onclick=e=>{ if(e.target.id==="overlay"){ closeForm(); clearTemp(); } };
+document.getElementById("fileInput").onchange=e=>{ const f=e.target.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=()=>importCSV(rd.result); rd.readAsText(f,"UTF-8"); e.target.value=""; };
+document.getElementById("jsonInput").onchange=e=>{ const f=e.target.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=()=>{ try{ const d=JSON.parse(rd.result); if(Array.isArray(d.points)) points=d.points; if(Array.isArray(d.conseillers)) conseillers=d.conseillers; if(d.assign){ assignQ=d.assign.q||{}; assignR=d.assign.r||{}; } points.forEach(p=>{ if(!p.etat)p.etat="À visiter"; }); savePoints(); saveCons(); refresh(); toast("♻️ Sauvegarde restaurée"); }catch(err){ toast("⚠️ Fichier JSON invalide"); } }; rd.readAsText(f,"UTF-8"); e.target.value=""; };
+document.addEventListener("keydown",e=>{ if(e.key==="Escape"){ closeForm(); if(armed)armAdd(false); } });
+
+/* ---------- Démarrage ---------- */
+fillSelect(document.getElementById("f_type"),TYPES,false);
+fillSelect(document.getElementById("f_arr"),ARRONDISSEMENTS,true);
+fillSelect(document.getElementById("f_statut"),STATUTS,false);
+fillSelect(document.getElementById("f_etat"),ETATS,false);
+load();
+setView("dash");
+</script>
+</body>
+</html>

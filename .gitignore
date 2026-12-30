@@ -1,0 +1,12 @@
+# OS / éditeurs
+Thumbs.db
+.DS_Store
+desktop.ini
+*.swp
+.vscode/
+
+# fichiers temporaires de génération
+_poly_*.txt
+_rq_*.txt
+_roads_*.json
+roads_full_backup.js

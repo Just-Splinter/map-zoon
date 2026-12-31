@@ -4,18 +4,22 @@ Application web pour **recenser les points de vente** à Rabat, **affecter les
 territoires** (arrondissements, quartiers, rues) à vos **conseillers** et **suivre
 leurs visites**.
 
+🌐 **En ligne :** https://just-splinter.github.io/map-zoon/
+📖 **Guide détaillé de toutes les fonctionnalités : [GUIDE.md](GUIDE.md)**
+
 ## Ouvrir
 
 Double-cliquez sur **`index.html`** (navigateur). Aucune installation. Internet requis
 uniquement pour le fond de carte.
 
-## Les 5 vues (rail d'icônes à gauche)
+## Les 6 vues (rail d'icônes à gauche)
 
 | Vue | Rôle |
 |---|---|
 | 🏠 **Tableau de bord** | KPIs, graphiques, tableau « Qui fait quoi » (charge et avancement par conseiller). |
 | 🗺️ **Carte** | Ajouter des points (clic / GPS), explorer zones → quartiers → rues. |
 | 👥 **Affectation** | Répartir les quartiers entre conseillers (auto équilibré + manuel), affiner par rue, carte colorée par conseiller. |
+| ✏️ **Zones** | Dessiner / modifier les contours des quartiers à la souris, exporter les coordonnées. |
 | 📋 **Suivi** | Tableau filtrable/triable de tous les points : état de visite, conseiller, date. |
 | ⚙️ **Données** | Import/Export CSV, export des tournées, sauvegarde/restauration JSON. |
 

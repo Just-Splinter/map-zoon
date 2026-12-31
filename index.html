@@ -11,6 +11,8 @@
 <script src="arrondissements.js"></script>
 <script src="quartiers.js"></script>
 <script src="roads.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css"/>
+<script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js"></script>
 
 <style>
   :root{
@@ -158,6 +160,15 @@
   .road-legend div{display:flex;align-items:center;gap:6px}
   .road-legend i{width:16px;height:3px;border-radius:2px;display:inline-block}
   .road-legend .rl-note{display:block;margin-top:4px;color:#64748b;font-size:10px}
+  .zone-arr{font-weight:700;font-size:12px;margin:12px 0 4px;color:var(--ink);border-left:3px solid var(--c);padding-left:8px}
+  .zone-row{display:flex;align-items:center;gap:6px;padding:3px 0}
+  .zone-row .zdot{width:10px;height:10px;border-radius:3px;flex:none}
+  .zone-row .zname{flex:1;text-align:left;background:none;border:none;font:inherit;color:var(--ink);cursor:pointer;padding:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .zone-row .zname:hover{color:var(--brand)}
+  .zone-row .zbtn{background:none;border:none;cursor:pointer;font-size:13px;opacity:.55;padding:2px}
+  .zone-row .zbtn:hover{opacity:1}
+  .btn.zreset{color:var(--danger);border-color:#fecaca}
+  .zones-mode #btnAdd,.zones-mode #btnGeo{display:none}
 
   /* ---- Carte : barre d'outils + FAB ---- */
   .map-top{position:absolute;top:12px;left:12px;z-index:800;display:flex;gap:8px;flex-wrap:wrap}
@@ -199,6 +210,7 @@
     <button data-view="dash" class="active"><span class="ic">🏠</span>Bord</button>
     <button data-view="map"><span class="ic">🗺️</span>Carte</button>
     <button data-view="affect"><span class="ic">👥</span>Affect.</button>
+    <button data-view="zones"><span class="ic">✏️</span>Zones</button>
     <button data-view="suivi"><span class="ic">📋</span>Suivi</button>
     <button data-view="data"><span class="ic">⚙️</span>Données</button>
   </nav>
@@ -275,6 +287,9 @@ const ARR_BY_KEY=Object.fromEntries(ARRONDISSEMENTS.map(a=>[a.key,a]));
 const RABAT=[34.0209,-6.8416];
 const POINTS_KEY="mapZoonPoints_v1", CONS_KEY="mapZoonConseillers_v1", ASSIGN_KEY="mapZoonAssign_v1";
 const CONS_COLORS=["#e11d48","#2563eb","#16a34a","#d97706","#7c3aed","#0891b2","#db2777","#65a30d","#4f46e5","#ea580c","#0d9488","#ca8a04","#9333ea"];
+const ZONES_KEY="mapZoonZones_v1";
+const QRT_BUNDLED=window.QRT_GEO;   // zones automatiques (Voronoï) livrées avec l'app
+try{ const _cz=JSON.parse(localStorage.getItem(ZONES_KEY)); if(_cz&&_cz.features&&_cz.features.length) window.QRT_GEO=_cz; }catch(e){}
 
 // quartiers depuis quartiers.js
 const quartiersByArr={}, qColor={};
@@ -533,13 +548,18 @@ function setEtat(id,etat){
 function setView(v){
   view=v;
   document.querySelectorAll(".rail button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));
-  const mapViews=(v==="map"||v==="affect");
+  const mapViews=(v==="map"||v==="affect"||v==="zones");
   document.getElementById("side").style.display=mapViews?"flex":"none";
   document.getElementById("mapWrap").style.display=mapViews?"block":"none";
   document.getElementById("pageWrap").style.display=mapViews?"none":"block";
   document.getElementById("side").classList.remove("open");
+  document.body.classList.toggle("zones-mode",v==="zones");
   selCons=null; clearRoads();
-  if(mapViews){
+  if(v!=="zones") stopZonesEditor();
+  if(v==="zones"){
+    startZonesEditor(); renderSideZones();
+    setTimeout(()=>map.invalidateSize(),60);
+  } else if(mapViews){
     focusArr=null; filters.arr=new Set(ARRONDISSEMENTS.map(a=>a.key)); filters.quartier=undefined;
     renderSide(); renderMarkers(); renderQuartierZones(null); renderConsStreets();
     setTimeout(()=>map.invalidateSize(),60);
@@ -553,6 +573,109 @@ function refresh(){
   if(view==="map"||view==="affect"){ renderMarkers(); renderQuartierZones(focusArr); renderConsStreets(); renderSide(); }
   else if(view==="dash") renderDashboard();
   else if(view==="suivi") renderSuivi();
+}
+
+/* ============================================================
+   ÉDITEUR DE ZONES (dessiner / modifier les contours)
+   ============================================================ */
+let zoneEditLayer=null, zoneEditOn=false;
+
+// point dans anneau (ray casting) ; coords en [lng,lat]
+function ptInRing(x,y,ring){ let inside=false; for(let i=0,j=ring.length-1;i<ring.length;j=i++){ const xi=ring[i][0],yi=ring[i][1],xj=ring[j][0],yj=ring[j][1]; if(((yi>y)!==(yj>y)) && (x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi)) inside=!inside; } return inside; }
+function arrAt(lat,lng){ if(!window.ARR_GEO) return "autre";
+  for(const f of window.ARR_GEO.features){ const g=f.geometry; const polys=g.type==="Polygon"?[g.coordinates]:g.coordinates;
+    for(const poly of polys){ if(ptInRing(lng,lat,poly[0])){ let hole=false; for(let h=1;h<poly.length;h++) if(ptInRing(lng,lat,poly[h])) hole=true; if(!hole) return f.properties.key; } } }
+  return "autre"; }
+function geoToLatLngs(g){ return g.type==="MultiPolygon"?L.GeoJSON.coordsToLatLngs(g.coordinates,2):L.GeoJSON.coordsToLatLngs(g.coordinates,1); }
+function styleZone(layer){ const p=layer.feature.properties, c=p.color||"#f59e0b"; layer.setStyle({color:c,weight:2,opacity:.9,fillColor:c,fillOpacity:.35}); layer.unbindTooltip(); layer.bindTooltip(p.nom||"?",{permanent:true,direction:"center",className:"zone-label"}); }
+function roundGeom(g){ const r=a=>Array.isArray(a[0])?a.map(r):[Math.round(a[0]*1e5)/1e5,Math.round(a[1]*1e5)/1e5]; return {type:g.type,coordinates:r(g.coordinates)}; }
+function zonesToFC(){ const feats=(zoneEditLayer?zoneEditLayer.getLayers():[]).map(l=>({type:"Feature",properties:{...l.feature.properties},geometry:roundGeom(l.toGeoJSON().geometry)})); return {type:"FeatureCollection",features:feats}; }
+
+function onZoneCreate(e){
+  const layer=e.layer, c=layer.getBounds().getCenter(), arr=arrAt(c.lat,c.lng);
+  const nom=prompt("Nom de la zone / quartier :","");
+  if(nom===null||!nom.trim()){ layer.remove(); return; }
+  layer.feature={type:"Feature",properties:{arr,nom:nom.trim(),color:arrColor(arr)}};
+  layer.remove(); zoneEditLayer.addLayer(layer); styleZone(layer); renderSideZones();
+}
+function onZoneRemove(e){ if(zoneEditLayer) zoneEditLayer.removeLayer(e.layer); renderSideZones(); }
+
+function startZonesEditor(){
+  stopZonesEditor();
+  if(!map.pm){ toast("⚠️ Éditeur indisponible (plugin non chargé, vérifie ta connexion)"); return; }
+  if(quartierLayer){ map.removeLayer(quartierLayer); quartierLayer=null; }
+  markerLayer.clearLayers();
+  zoneEditLayer=L.featureGroup().addTo(map);
+  (window.QRT_GEO&&window.QRT_GEO.features||[]).forEach(f=>{
+    const layer=L.polygon(geoToLatLngs(f.geometry));
+    layer.feature={type:"Feature",properties:{...f.properties}};
+    styleZone(layer); zoneEditLayer.addLayer(layer);
+  });
+  map.pm.addControls({position:"topleft",drawMarker:false,drawPolyline:false,drawCircle:false,drawCircleMarker:false,drawRectangle:false,drawText:false,cutPolygon:false,rotateMode:false,dragMode:true,editMode:true,removalMode:true});
+  map.pm.setGlobalOptions({snappable:true,snapDistance:15,allowSelfIntersection:false});
+  map.pm.setLang("fr");
+  map.on("pm:create",onZoneCreate);
+  map.on("pm:remove",onZoneRemove);
+  const b=zoneEditLayer.getBounds(); if(b.isValid()) map.fitBounds(b.pad(.05));
+  zoneEditOn=true;
+}
+function stopZonesEditor(){
+  if(!zoneEditOn) return;
+  try{ map.pm.removeControls(); map.pm.disableGlobalEditMode(); map.pm.disableGlobalDragMode(); map.pm.disableGlobalRemovalMode(); map.pm.disableDraw&&map.pm.disableDraw(); }catch(e){}
+  map.off("pm:create",onZoneCreate); map.off("pm:remove",onZoneRemove);
+  if(zoneEditLayer){ map.removeLayer(zoneEditLayer); zoneEditLayer=null; }
+  zoneEditOn=false;
+}
+function rebuildQuartierIndex(){
+  for(const k in quartiersByArr) delete quartiersByArr[k];
+  for(const k in qColor) delete qColor[k];
+  (window.QRT_GEO&&window.QRT_GEO.features||[]).forEach(f=>{ const {arr,nom,color}=f.properties; (quartiersByArr[arr]=quartiersByArr[arr]||[]).push(nom); qColor[arr+"|"+nom]=color; });
+}
+function saveZones(){
+  if(!zoneEditLayer||!zoneEditLayer.getLayers().length){ toast("Aucune zone à enregistrer"); return; }
+  const fc=zonesToFC();
+  try{ localStorage.setItem(ZONES_KEY,JSON.stringify(fc)); }catch(e){ toast("⚠️ Stockage plein"); return; }
+  window.QRT_GEO=fc; rebuildQuartierIndex(); renderSideZones();
+  toast("💾 "+fc.features.length+" zone(s) enregistrée(s)");
+}
+function exportZonesJS(){ const fc=zoneEditLayer?zonesToFC():window.QRT_GEO; download("window.QRT_GEO="+JSON.stringify(fc)+";","quartiers.js","application/javascript"); toast("⬇️ quartiers.js exporté"); }
+function exportZonesGeoJSON(){ const fc=zoneEditLayer?zonesToFC():window.QRT_GEO; download(JSON.stringify(fc,null,1),"quartiers.geojson","application/geo+json"); toast("⬇️ GeoJSON exporté"); }
+function resetZones(){
+  if(!confirm("Revenir aux zones automatiques (Voronoï) et effacer vos zones dessinées ?")) return;
+  localStorage.removeItem(ZONES_KEY); window.QRT_GEO=QRT_BUNDLED; rebuildQuartierIndex(); startZonesEditor(); renderSideZones();
+  toast("♻️ Zones automatiques rétablies");
+}
+function renderSideZones(){
+  const el=document.getElementById("sideScroll");
+  const layers=zoneEditLayer?zoneEditLayer.getLayers():[];
+  const custom=!!localStorage.getItem(ZONES_KEY);
+  const byArr={};
+  layers.forEach((l,i)=>{ const p=l.feature.properties; (byArr[p.arr]=byArr[p.arr]||[]).push({i,nom:p.nom}); });
+  let rows="";
+  ARRONDISSEMENTS.forEach(a=>{ const list=byArr[a.key]; if(!list||!list.length) return;
+    rows+=`<div class="zone-arr" style="--c:${a.color}">${esc(a.nom)} <span class="mini">(${list.length})</span></div>`;
+    list.forEach(z=>{ rows+=`<div class="zone-row"><span class="zdot" style="background:${a.color}"></span><button class="zname" data-zoom="${z.i}">${esc(z.nom)}</button><button class="zbtn" data-ren="${z.i}" title="Renommer">✏️</button><button class="zbtn" data-del="${z.i}" title="Supprimer">🗑️</button></div>`; });
+  });
+  if(!rows) rows=`<div class="cons-hint">Aucune zone. Clique « ✏️ Dessiner une zone » puis trace le contour sur la carte (double-clic pour fermer).</div>`;
+  el.innerHTML=`
+    <h2>Éditeur de zones</h2>
+    <div class="cons-hint" style="margin-bottom:10px">Dessine ou ajuste les contours des quartiers à la souris. Barre d'outils en haut à gauche de la carte : <b>Dessiner</b>, <b>Modifier</b> (sommets), <b>Déplacer</b>, <b>Supprimer</b>. Pense à <b>Enregistrer</b> à la fin.</div>
+    <button class="btn primary block" id="z_draw" style="margin-bottom:8px">✏️ Dessiner une zone</button>
+    <button class="btn block" id="z_save" style="margin-bottom:8px">💾 Enregistrer les zones</button>
+    <div class="grid2" style="gap:8px;margin-bottom:8px">
+      <button class="btn sm" id="z_expjs">⬇️ quartiers.js</button>
+      <button class="btn sm" id="z_expgeo">⬇️ GeoJSON</button>
+    </div>
+    <button class="btn sm block zreset" id="z_reset" style="margin-bottom:12px">♻️ Revenir aux zones automatiques</button>
+    <div class="mini" style="margin-bottom:6px">${layers.length} zone(s) · ${custom?"✅ zones personnalisées actives":"zones automatiques (Voronoï)"}</div>
+    <h2>Zones</h2>
+    ${rows}`;
+  const g=id=>document.getElementById(id);
+  g("z_draw").onclick=()=>{ if(!map.pm){ toast("⚠️ Plugin d'édition non chargé"); return; } map.pm.enableDraw("Polygon",{snappable:true}); toast("Clique pour tracer, double-clic pour fermer"); };
+  g("z_save").onclick=saveZones; g("z_expjs").onclick=exportZonesJS; g("z_expgeo").onclick=exportZonesGeoJSON; g("z_reset").onclick=resetZones;
+  el.querySelectorAll("[data-zoom]").forEach(b=>b.onclick=()=>{ const l=zoneEditLayer.getLayers()[+b.dataset.zoom]; if(l) map.fitBounds(l.getBounds().pad(.1)); });
+  el.querySelectorAll("[data-ren]").forEach(b=>b.onclick=()=>{ const l=zoneEditLayer.getLayers()[+b.dataset.ren]; if(!l) return; const n=prompt("Nouveau nom :",l.feature.properties.nom); if(n&&n.trim()){ l.feature.properties.nom=n.trim(); styleZone(l); renderSideZones(); } });
+  el.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{ const l=zoneEditLayer.getLayers()[+b.dataset.del]; if(l&&confirm("Supprimer cette zone ?")){ zoneEditLayer.removeLayer(l); renderSideZones(); } });
 }
 
 /* ============================================================
